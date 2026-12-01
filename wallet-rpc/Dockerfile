@@ -4,7 +4,7 @@
 
 ARG MONERO_VERSION=0.18.5.4
 
-FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad AS download
+FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS download
 ARG MONERO_VERSION
 ARG TARGETARCH
 # https://www.getmonero.org/resources/user-guides/verification-allos-advanced.html
@@ -41,7 +41,7 @@ RUN case "$TARGETARCH" in \
     tar -xjf "$tarball" -C extracted --strip-components=1; \
     install -m 0755 extracted/monero-wallet-rpc /monero-wallet-rpc
 
-FROM debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 # curl is for the compose healthcheck
 RUN apt-get update \

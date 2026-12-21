@@ -9,7 +9,11 @@ plugins {
 
 android {
     namespace = "com.moneromerchant.pos"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "com.moneromerchant.pos"

@@ -114,6 +114,8 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     implementation(libs.hilt.android)
     kapt(libs.hilt.android.compiler)
+    // Hilt ships an older version that can't read code from newer Kotlin releases
+    kapt(libs.kotlin.metadata.jvm)
     implementation(libs.hilt.navigation.compose)
     implementation(libs.escpos.thermalprinter.android)
     testImplementation(libs.junit)

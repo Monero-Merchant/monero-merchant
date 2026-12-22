@@ -20,5 +20,6 @@ type Claims struct {
 	Role            string `json:"role"`
 	PasswordVersion uint32 `json:"password_version"`
 	PosID           *uint  `json:"pos_id"`
+	SessionID       uint   `json:"session_id"`
 	jwt.RegisteredClaims
 }

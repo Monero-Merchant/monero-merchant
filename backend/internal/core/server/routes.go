@@ -99,6 +99,7 @@ func NewRouter(ctx context.Context, cfg *config.Config, db *gorm.DB, rpcClient *
 			r.Post("/auth/login-vendor", authHandler.LoginVendor)
 			r.Post("/auth/login-pos", authHandler.LoginPos)
 			r.Post("/auth/refresh", authHandler.RefreshToken)
+			r.Post("/auth/logout", authHandler.Logout)
 
 			// Vendor routes
 			r.Post("/vendor/create", vendorHandler.CreateVendor)

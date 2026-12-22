@@ -211,6 +211,7 @@ All endpoints are under `/api` on your backend origin. Admin/vendor/POS authenti
 | GET | `/api/rates/currencies` | Admin, vendor or POS | None | Lists the supported currencies. |
 | POST | `/api/auth/login-pos` | None | `{"vendor_id":1,"name":"<pos-name>","password":"<pos-password>"}` | Returns access and refresh tokens. |
 | POST | `/api/auth/refresh` | Refresh token in body | `{"refresh_token":"<refresh-token>"}` | Returns replacement access and refresh tokens. 401 if the token is invalid, expired or outdated, 500 if it can't be checked right now. |
+| POST | `/api/auth/logout` | Refresh token in body | `{"refresh_token":"<refresh-token>"}` | Ends a vendor session. |
 | POST | `/api/pos/create-transaction` | POS | JSON `amount` (atomic units), `description` (nullable), `amount_in_currency`, `currency`, `required_confirmations` (0–10). | Returns sale ID and receive address. |
 | GET | `/api/pos/transaction/{id}` | POS | None | Reads a sale belonging to the authenticated vendor and POS. |
 | GET | `/api/pos/transactions` | POS | None | Lists own confirmed payment summaries and pending sales. |

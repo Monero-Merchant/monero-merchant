@@ -92,10 +92,10 @@ async function refreshAccessToken() {
       saveAuth();
       return true;
     }
+    if (res.status === 401) logout();
   } catch (e) {
     console.error('Token refresh failed:', e);
   }
-  logout();
   return false;
 }
 
@@ -130,6 +130,26 @@ function logout() {
   auth = { accessToken: null, refreshToken: null, vendorName: null, vendorId: null };
   localStorage.removeItem('mm_vendor_auth');
   location.replace(location.pathname);
+}
+
+// Ends the session on the server too, so copied tokens stop working
+async function endSession() {
+  let ended = false;
+  try {
+    const res = await fetch(API_BASE + '/auth/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: auth.refreshToken }),
+      signal: AbortSignal.timeout(5000)
+    });
+    ended = res.ok || res.status === 401;
+  } catch (e) {
+    console.error('Logout request failed:', e);
+  }
+  if (!ended) {
+    alert('Logged out here, but the server could not end the session. Changing your password ends all sessions.');
+  }
+  logout();
 }
 
 async function login(username, password) {
@@ -878,6 +898,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     showAppScreen();
   } else {
     showLoginScreen();
+    if (auth.refreshToken) {
+      $('login-error').textContent = 'Could not reach the server. Reload to try again.';
+      $('login-error').classList.add('show');
+    }
   }
 
   $('login-form').addEventListener('submit', async (e) => {
@@ -940,7 +964,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     item.addEventListener('click', () => navigateTo(item.dataset.page));
   });
 
-  $('logout-btn').addEventListener('click', logout);
+  $('logout-btn').addEventListener('click', endSession);
 
   // Modal close buttons
   $$('[data-close]').forEach(btn => {

@@ -51,6 +51,7 @@ func NewPostgresClient(cfg *config.Config) (*gorm.DB, error) {
 		&models.Pos{},
 		&models.Vendor{},
 		&models.Transfer{},
+		&models.Session{},
 	)
 	if err != nil {
 		return nil, err

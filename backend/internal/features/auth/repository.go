@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/monero-merchant/monero-merchant/backend/internal/core/models"
 	"gorm.io/gorm"
@@ -18,6 +19,9 @@ type AuthRepository interface {
 	FindPosByID(ctx context.Context, id uint) (*models.Pos, error)
 	UpdateVendorPasswordHash(ctx context.Context, vendorID uint, newPasswordHash string) (uint32, error)
 	UpdatePosPasswordHash(ctx context.Context, posID uint, newPasswordHash string) (uint32, error)
+	CreateSession(ctx context.Context, session *models.Session) error
+	FindActiveSession(ctx context.Context, id uint) (*models.Session, error)
+	DeleteVendorSessions(ctx context.Context, vendorID uint) error
 }
 
 type authRepository struct {
@@ -116,6 +120,26 @@ func (r *authRepository) UpdatePosPasswordHash(ctx context.Context, posID uint, 
 		return 0, err
 	}
 	return pos.PasswordVersion, nil
+}
+
+func (r *authRepository) CreateSession(ctx context.Context, session *models.Session) error {
+	db := r.db.WithContext(ctx)
+	if err := db.Where("expires_at <= ?", time.Now()).Delete(&models.Session{}).Error; err != nil {
+		return err
+	}
+	return db.Create(session).Error
+}
+
+func (r *authRepository) FindActiveSession(ctx context.Context, id uint) (*models.Session, error) {
+	var session models.Session
+	if err := r.db.WithContext(ctx).Where("id = ? AND expires_at > ?", id, time.Now()).First(&session).Error; err != nil {
+		return nil, notFound(err)
+	}
+	return &session, nil
+}
+
+func (r *authRepository) DeleteVendorSessions(ctx context.Context, vendorID uint) error {
+	return r.db.WithContext(ctx).Where("vendor_id = ?", vendorID).Delete(&models.Session{}).Error
 }
 
 func notFound(err error) error {

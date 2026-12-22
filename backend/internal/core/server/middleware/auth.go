@@ -66,6 +66,15 @@ func AuthMiddleware(cfg *config.Config, repo auth.AuthRepository) func(next http
 					http.Error(w, "Token is outdated (password changed)", http.StatusUnauthorized)
 					return
 				}
+				_, err = repo.FindActiveSession(authCtx, claims.SessionID)
+				if errors.Is(err, auth.ErrNotFound) {
+					http.Error(w, "Session ended", http.StatusUnauthorized)
+					return
+				}
+				if err != nil {
+					http.Error(w, "Failed to check session", http.StatusInternalServerError)
+					return
+				}
 			case "pos":
 				if claims.PosID == nil {
 					http.Error(w, "Missing pos_id", http.StatusUnauthorized)

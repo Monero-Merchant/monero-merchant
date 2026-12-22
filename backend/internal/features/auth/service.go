@@ -9,14 +9,15 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/monero-merchant/monero-merchant/backend/internal/core/config"
+	"github.com/monero-merchant/monero-merchant/backend/internal/core/models"
 	"github.com/monero-merchant/monero-merchant/backend/internal/core/utils"
 	"golang.org/x/crypto/bcrypt"
 )
 
 const (
-	vendorRefreshTokenTTL = 30 * 24 * time.Hour
-	posRefreshTokenTTL    = 90 * 24 * time.Hour
-	adminRefreshTokenTTL  = 24 * time.Hour
+	vendorSessionTTL     = 30 * 24 * time.Hour // Fixed at login, refreshing does not extend it
+	posRefreshTokenTTL   = 90 * 24 * time.Hour
+	adminRefreshTokenTTL = 24 * time.Hour
 )
 
 var (
@@ -79,7 +80,7 @@ func (s *AuthService) AuthenticateVendor(ctx context.Context, name string, passw
 		return "", "", 0, errors.New("invalid credentials")
 	}
 
-	accessToken, refreshToken, err = s.generateVendorToken(vendor.ID, vendor.PasswordVersion)
+	accessToken, refreshToken, err = s.startVendorSession(ctx, vendor.ID, vendor.PasswordVersion)
 	if err != nil {
 		return "", "", 0, errors.New("failed to generate tokens")
 	}
@@ -131,7 +132,11 @@ func (s *AuthService) UpdateVendorPassword(ctx context.Context, vendorID uint, c
 		return "", "", err
 	}
 
-	accessToken, newRefreshToken, err = s.generateVendorToken(vendorID, passwordVersion)
+	if err := s.repo.DeleteVendorSessions(ctx, vendorID); err != nil {
+		return "", "", err
+	}
+
+	accessToken, newRefreshToken, err = s.startVendorSession(ctx, vendorID, passwordVersion)
 	if err != nil {
 		return "", "", err
 	}
@@ -199,17 +204,26 @@ type refreshClaims struct {
 	PosID           uint   `json:"pos_id"`
 	PasswordVersion uint32 `json:"password_version"`
 	AdminStamp      string `json:"admin_stamp"`
+	SessionID       uint   `json:"session_id"`
 	jwt.RegisteredClaims
 }
 
-func (s *AuthService) RefreshToken(ctx context.Context, refreshToken string) (accessToken string, newRefreshToken string, err error) {
+func (s *AuthService) parseRefreshToken(refreshToken string) (*refreshClaims, error) {
 	claims := &refreshClaims{}
 	token, err := jwt.ParseWithClaims(refreshToken, claims, func(token *jwt.Token) (interface{}, error) {
 		return []byte(s.config.JWTRefreshSecret), nil
 	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
 
 	if err != nil || !token.Valid {
-		return "", "", ErrInvalidRefreshToken
+		return nil, ErrInvalidRefreshToken
+	}
+	return claims, nil
+}
+
+func (s *AuthService) RefreshToken(ctx context.Context, refreshToken string) (accessToken string, newRefreshToken string, err error) {
+	claims, err := s.parseRefreshToken(refreshToken)
+	if err != nil {
+		return "", "", err
 	}
 
 	switch claims.Role {
@@ -229,7 +243,14 @@ func (s *AuthService) RefreshToken(ctx context.Context, refreshToken string) (ac
 		if vendor.PasswordVersion != claims.PasswordVersion {
 			return "", "", fmt.Errorf("%w: password changed", ErrInvalidRefreshToken)
 		}
-		return s.generateVendorToken(claims.VendorID, claims.PasswordVersion)
+		session, err := s.repo.FindActiveSession(ctx, claims.SessionID)
+		if errors.Is(err, ErrNotFound) {
+			return "", "", fmt.Errorf("%w: session ended", ErrInvalidRefreshToken)
+		}
+		if err != nil {
+			return "", "", err
+		}
+		return s.generateVendorToken(session, claims.PasswordVersion)
 	case "pos":
 		pos, err := s.repo.FindPosByID(ctx, claims.PosID)
 		if errors.Is(err, ErrNotFound) {
@@ -250,19 +271,29 @@ func (s *AuthService) RefreshToken(ctx context.Context, refreshToken string) (ac
 	}
 }
 
-func (s *AuthService) generateVendorToken(vendorID uint, passwordVersion uint32) (accessToken string, refreshToken string, err error) {
+func (s *AuthService) startVendorSession(ctx context.Context, vendorID uint, passwordVersion uint32) (accessToken string, refreshToken string, err error) {
+	session := &models.Session{VendorID: vendorID, ExpiresAt: time.Now().Add(vendorSessionTTL)}
+	if err := s.repo.CreateSession(ctx, session); err != nil {
+		return "", "", err
+	}
+	return s.generateVendorToken(session, passwordVersion)
+}
+
+func (s *AuthService) generateVendorToken(session *models.Session, passwordVersion uint32) (accessToken string, refreshToken string, err error) {
 	accessTokenJWT := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"vendor_id":        vendorID,
+		"vendor_id":        session.VendorID,
+		"session_id":       session.ID,
 		"role":             "vendor",
 		"password_version": passwordVersion,
 		"exp":              time.Now().Add(time.Minute * 5).Unix(),
 	})
 
 	refreshTokenJWT := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"vendor_id":        vendorID,
+		"vendor_id":        session.VendorID,
+		"session_id":       session.ID,
 		"role":             "vendor",
 		"password_version": passwordVersion,
-		"exp":              time.Now().Add(vendorRefreshTokenTTL).Unix(),
+		"exp":              session.ExpiresAt.Unix(),
 	})
 
 	accessToken, err = accessTokenJWT.SignedString([]byte(s.config.JWTSecret))

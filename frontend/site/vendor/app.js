@@ -92,10 +92,10 @@ async function refreshAccessToken() {
       saveAuth();
       return true;
     }
+    if (res.status === 401) logout();
   } catch (e) {
     console.error('Token refresh failed:', e);
   }
-  logout();
   return false;
 }
 
@@ -898,6 +898,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     showAppScreen();
   } else {
     showLoginScreen();
+    if (auth.refreshToken) {
+      $('login-error').textContent = 'Could not reach the server. Reload to try again.';
+      $('login-error').classList.add('show');
+    }
   }
 
   $('login-form').addEventListener('submit', async (e) => {

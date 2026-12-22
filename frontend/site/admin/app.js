@@ -9,6 +9,8 @@ let auth = { access: null, refresh: null };
 let txs = [];
 let txTotal = 0;
 let xferVendor = null;
+let currentPage = 'home';
+let coolUntil = 0;
 
 // ============ Helpers ============
 // Builds elements without innerHTML; strings become text nodes
@@ -102,6 +104,10 @@ async function api(method, path, body) {
   if (res.status === 401 && auth.refresh && await refresh()) {
     res = await send();
   }
+  if (res.status === 429 && method === 'GET' && Date.now() >= coolUntil) {
+    coolUntil = Date.now() + (res.headers.get('Retry-After') || 60) * 1000;
+    toast('Too many requests, refresh paused for a minute');
+  }
   return res;
 }
 
@@ -120,7 +126,7 @@ async function doRefresh() {
   }).catch(() => null);
   if (!res) return false;
   if (!res.ok) {
-    logout();
+    if (res.status === 401) logout();
     return false;
   }
   const data = await res.json();
@@ -169,26 +175,49 @@ function showApp() {
   $('loginBg').classList.add('hidden');
   $('topNav').classList.remove('hidden');
   $('appScreen').classList.remove('hidden');
-  loadAll();
-  setInterval(() => { if (!document.hidden) loadAll(); }, REFRESH_MS);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadAll(); });
+  loadPage();
+  setInterval(() => { if (!document.hidden) loadPage(); }, REFRESH_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadPage(); });
 }
 
 // ============ Data ============
-// Calls made while a load is running share it
-let loading = null;
-function loadAll() {
-  loading = loading || Promise.all([
-    fetchHealth(), fetchDaemonStatus(), fetchBalance(), fetchWalletInfo(),
-    fetchVendors(), fetchTx(), fetchPos(), fetchInvites()
-  ]).catch(() => {}).finally(() => { loading = null; });
-  return loading;
+const PAGES = {
+  home: [fetchHealth, fetchWalletInfo],
+  dashboard: [fetchHealth, fetchDaemonStatus, fetchBalance, fetchVendors, fetchTx, fetchPos, fetchInvites],
+  vendors: [fetchHealth, fetchVendors],
+  transactions: [fetchHealth, fetchTx],
+  pos: [fetchHealth, fetchPos],
+  invites: [fetchHealth, fetchInvites],
+  settings: [fetchHealth]
+};
+const SLOW = [fetchVendors, fetchPos, fetchInvites];
+const loadedAt = new Map();
+
+// Loads what the open page shows, skipping data that is still fresh
+async function loadPage() {
+  const now = Date.now();
+  if (now < coolUntil) return;
+  // Slightly under 30s and 2min so timer drift doesn't skip a refresh
+  const due = PAGES[currentPage].filter(f => now - (loadedAt.get(f) || 0) > (SLOW.includes(f) ? 115000 : 25000));
+  due.forEach(f => loadedAt.set(f, now));
+  const failed = [];
+  await Promise.all(due.map(f => f().catch(e => {
+    loadedAt.delete(f);
+    failed.push(e.message);
+  })));
+  if (failed.length && Date.now() >= coolUntil) toast('Failed to load ' + failed.join(', '));
+}
+
+function reload(...fetchers) {
+  fetchers.forEach(f => loadedAt.delete(f));
+  return loadPage();
 }
 
 async function fetchHealth() {
   let dbOk = false, mpOk = false;
   try {
     const res = await api('GET', '/misc/health');
+    if (res.status === 429) return;
     const svc = (await res.json()).services || {};
     const mp = svc.MoneroPay || {};
     dbOk = svc.postgresql === true;
@@ -209,6 +238,7 @@ async function fetchDaemonStatus() {
   let d = {};
   try {
     const res = await api('GET', '/misc/daemon-status');
+    if (res.status === 429) return;
     if (res.ok) d = await res.json();
   } catch (e) {}
 
@@ -240,10 +270,7 @@ async function fetchBalance() {
 async function fetchWalletInfo() {
   const wrap = $('homeWalletWrap');
   const res = await api('GET', '/admin/wallet-info');
-  if (!res.ok) {
-    wrap.replaceChildren(empty(await errorMessage(res, 'Failed to load wallet info')));
-    return;
-  }
+  if (!res.ok) throw new Error('wallet info');
   const d = await res.json();
   // Keep an open restore form so a refresh doesn't wipe a half-typed seed
   const restoring = !$('restoreCard').classList.contains('hidden');
@@ -263,7 +290,7 @@ async function fetchWalletInfo() {
 
 async function fetchVendors() {
   const res = await api('GET', '/admin/vendors');
-  if (!res.ok) return toast('Failed to load vendors');
+  if (!res.ok) throw new Error('vendors');
   const vendors = (await res.json()).vendors || [];
   $('dashVendors').textContent = vendors.length;
   if (!vendors.length) {
@@ -302,7 +329,7 @@ async function fetchTx(more) {
   // A refresh reloads the rows already shown, up to the API's limit
   const limit = more ? TX_PAGE : Math.min(Math.max(txs.length, TX_PAGE), TX_MAX);
   const res = await api('GET', '/admin/transactions?limit=' + limit + '&offset=' + offset);
-  if (!res.ok) return toast('Failed to load transactions');
+  if (!res.ok) throw new Error('transactions');
   const d = await res.json();
   txs = more ? txs.concat(d.transactions || []) : (d.transactions || []);
   txTotal = d.total || 0;
@@ -328,7 +355,7 @@ async function fetchTx(more) {
 
 async function fetchPos() {
   const res = await api('GET', '/admin/pos-devices');
-  if (!res.ok) return toast('Failed to load POS devices');
+  if (!res.ok) throw new Error('POS devices');
   const devices = (await res.json()).devices || [];
   $('stripPos').textContent = devices.length;
   $('posWrap').replaceChildren(devices.length ? table(['ID', 'Name', 'Vendor', 'Created'], devices.map(p => [
@@ -341,7 +368,7 @@ async function fetchPos() {
 
 async function fetchInvites() {
   const res = await api('GET', '/admin/invites');
-  if (!res.ok) return toast('Failed to load invites');
+  if (!res.ok) throw new Error('invites');
   const invites = (await res.json()).invites || [];
   $('stripInvites').textContent = invites.length;
   const now = Date.now();
@@ -360,7 +387,7 @@ async function setupWallet() {
     const res = await api('POST', '/admin/setup-wallet');
     if (!res.ok) return toast(await errorMessage(res, 'Wallet creation failed'));
     toast('Wallet created', true);
-    await Promise.all([fetchWalletInfo(), fetchBalance()]);
+    await reload(fetchWalletInfo, fetchBalance);
   } finally {
     $('setupWalletBtn').disabled = false;
   }
@@ -377,7 +404,7 @@ async function restoreWallet(e) {
     if (!res.ok) return toast(await errorMessage(res, 'Restore failed'));
     $('restoreSeed').value = '';
     toast('Wallet restored', true);
-    await Promise.all([fetchWalletInfo(), fetchBalance()]);
+    await reload(fetchWalletInfo, fetchBalance);
   } finally {
     $('confirmRestoreBtn').disabled = false;
   }
@@ -424,7 +451,7 @@ async function createInvite(e) {
     $('inviteCodeDisplay').classList.add('show');
     $('inviteForced').value = '';
     toast('Invite created', true);
-    await fetchInvites();
+    await reload(fetchInvites);
   } finally {
     $('inviteBtn').disabled = false;
   }
@@ -446,7 +473,7 @@ async function confirmXfer() {
   const res = await api('POST', '/admin/transfer-balance', { vendor_id: xferVendor.id });
   if (!res.ok) return toast(await errorMessage(res, 'Transfer failed'));
   toast('Transfer started', true);
-  await Promise.all([fetchBalance(), fetchVendors()]);
+  await reload(fetchBalance, fetchVendors, fetchTx);
 }
 
 async function deleteVendor(vendor) {
@@ -454,16 +481,17 @@ async function deleteVendor(vendor) {
   const res = await api('POST', '/admin/delete', { vendor_id: vendor.id });
   if (!res.ok) return toast(await errorMessage(res, 'Delete failed'));
   toast('Vendor deleted', true);
-  await fetchVendors();
+  await reload(fetchVendors, fetchTx, fetchPos);
 }
 
 function navTo(page) {
+  currentPage = page;
   // Don't leave the seed on the page
   if (page !== 'settings') clearSeed();
   document.querySelectorAll('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.nav === page));
   document.querySelectorAll('.section').forEach(el => el.classList.toggle('active', el.id === 'sec-' + page));
   document.querySelector('.main').scrollTo({ top: 0 });
-  loadAll();
+  loadPage();
 }
 
 // ============ Startup ============
@@ -476,7 +504,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('backupSeedBtn').addEventListener('click', () => navTo('settings'));
   $('loadMoreTxBtn').addEventListener('click', async () => {
     $('loadMoreTxBtn').disabled = true;
-    await fetchTx(true);
+    await fetchTx(true).catch(() => toast('Failed to load transactions'));
     $('loadMoreTxBtn').disabled = false;
   });
   $('inviteForm').addEventListener('submit', createInvite);

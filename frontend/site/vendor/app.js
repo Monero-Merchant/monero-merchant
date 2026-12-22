@@ -132,6 +132,26 @@ function logout() {
   location.replace(location.pathname);
 }
 
+// Ends the session on the server too, so copied tokens stop working
+async function endSession() {
+  let ended = false;
+  try {
+    const res = await fetch(API_BASE + '/auth/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: auth.refreshToken }),
+      signal: AbortSignal.timeout(5000)
+    });
+    ended = res.ok || res.status === 401;
+  } catch (e) {
+    console.error('Logout request failed:', e);
+  }
+  if (!ended) {
+    alert('Logged out here, but the server could not end the session. Changing your password ends all sessions.');
+  }
+  logout();
+}
+
 async function login(username, password) {
   const res = await fetch(API_BASE + '/auth/login-vendor', {
     method: 'POST',
@@ -940,7 +960,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     item.addEventListener('click', () => navigateTo(item.dataset.page));
   });
 
-  $('logout-btn').addEventListener('click', logout);
+  $('logout-btn').addEventListener('click', endSession);
 
   // Modal close buttons
   $$('[data-close]').forEach(btn => {

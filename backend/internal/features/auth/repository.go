@@ -21,6 +21,7 @@ type AuthRepository interface {
 	UpdatePosPasswordHash(ctx context.Context, posID uint, newPasswordHash string) (uint32, error)
 	CreateSession(ctx context.Context, session *models.Session) error
 	FindActiveSession(ctx context.Context, id uint) (*models.Session, error)
+	DeleteSession(ctx context.Context, id uint) error
 	DeleteVendorSessions(ctx context.Context, vendorID uint) error
 }
 
@@ -136,6 +137,10 @@ func (r *authRepository) FindActiveSession(ctx context.Context, id uint) (*model
 		return nil, notFound(err)
 	}
 	return &session, nil
+}
+
+func (r *authRepository) DeleteSession(ctx context.Context, id uint) error {
+	return r.db.WithContext(ctx).Where("id = ?", id).Delete(&models.Session{}).Error
 }
 
 func (r *authRepository) DeleteVendorSessions(ctx context.Context, vendorID uint) error {

@@ -220,6 +220,18 @@ func (s *AuthService) parseRefreshToken(refreshToken string) (*refreshClaims, er
 	return claims, nil
 }
 
+// Logout ends the session of a vendor refresh token. POS and admin logins have no session yet.
+func (s *AuthService) Logout(ctx context.Context, refreshToken string) error {
+	claims, err := s.parseRefreshToken(refreshToken)
+	if err != nil {
+		return err
+	}
+	if claims.Role != "vendor" {
+		return ErrInvalidRefreshToken
+	}
+	return s.repo.DeleteSession(ctx, claims.SessionID)
+}
+
 func (s *AuthService) RefreshToken(ctx context.Context, refreshToken string) (accessToken string, newRefreshToken string, err error) {
 	claims, err := s.parseRefreshToken(refreshToken)
 	if err != nil {

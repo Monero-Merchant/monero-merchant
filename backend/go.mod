@@ -10,7 +10,7 @@ require (
 	github.com/icholy/digest v1.2.1
 	github.com/joho/godotenv v1.5.1
 	github.com/matoous/go-nanoid/v2 v2.1.0
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2
 )
